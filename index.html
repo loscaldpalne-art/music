@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ブラウザ音声レコーダー</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --success: #10b981;
+      --success-hover: #059669;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 32px;
+      width: 100%;
+      max-width: 520px;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4);
+    }
+    h1 {
+      margin: 0 0 8px 0;
+      font-size: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-bottom: 24px;
+      line-height: 1.5;
+    }
+    .visualizer-box {
+      background: #020617;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 20px;
+      text-align: center;
+      border: 1px solid #334155;
+    }
+    canvas {
+      width: 100%;
+      height: 80px;
+      display: block;
+    }
+    .timer {
+      font-family: monospace;
+      font-size: 2rem;
+      font-weight: bold;
+      margin-top: 8px;
+      letter-spacing: 2px;
+    }
+    .status {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .status.recording {
+      color: var(--danger);
+      font-weight: bold;
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    button {
+      flex: 1;
+      padding: 14px 20px;
+      border: none;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: white;
+      transition: background 0.2s, opacity 0.2s;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    #startBtn { background: var(--primary); }
+    #startBtn:hover:not(:disabled) { background: var(--primary-hover); }
+    #stopBtn { background: var(--danger); }
+    #stopBtn:hover:not(:disabled) { background: var(--danger-hover); }
+
+    .result-box {
+      display: none;
+      background: #0f172a;
+      border-radius: 12px;
+      padding: 16px;
+      border: 1px solid #334155;
+    }
+    .result-box.visible { display: block; }
+    audio {
+      width: 100%;
+      margin-bottom: 12px;
+    }
+    .download-btn {
+      display: block;
+      width: 100%;
+      text-align: center;
+      background: var(--success);
+      color: white;
+      text-decoration: none;
+      padding: 12px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .download-btn:hover { background: var(--success-hover); }
+
+    .guide {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid #334155;
+      font-size: 0.85rem;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    .guide strong { color: var(--text); }
+    .error-msg {
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid var(--danger);
+      color: #fca5a5;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      margin-bottom: 16px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎙️ ブラウザ音声レコーダー</h1>
+    <p class="subtitle">他のタブやシステムで再生中の音楽を直接録音して保存できます。</p>
+
+    <div id="errorBox" class="error-msg"></div>
+
+    <div class="visualizer-box">
+      <canvas id="visualizer"></canvas>
+      <div class="timer" id="timer">00:00</div>
+      <div class="status" id="status">待機中</div>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn">タブを選んで録音開始</button>
+      <button id="stopBtn" disabled>録音停止</button>
+    </div>
+
+    <div class="result-box" id="resultBox">
+      <audio id="audioPreview" controls></audio>
+      <a id="downloadLink" class="download-btn" href="#" download>音声をダウンロード (.webm)</a>
+    </div>
+
+    <div class="guide">
+      <strong>使い方：</strong><br>
+      1. 曲を流したい別タブを開いておきます。<br>
+      2. 「タブを選んで録音開始」を押します。<br>
+      3. 選択画面で曲のタブを選び、<strong>「タブの音声も共有」をオン</strong>にして共有を押します。<br>
+      4. 録音停止を押すと再生＆ダウンロードできます。
+    </div>
+  </div>
+
+  <script>
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const timerEl = document.getElementById('timer');
+    const statusEl = document.getElementById('status');
+    const resultBox = document.getElementById('resultBox');
+    const audioPreview = document.getElementById('audioPreview');
+    const downloadLink = document.getElementById('downloadLink');
+    const errorBox = document.getElementById('errorBox');
+    const canvas = document.getElementById('visualizer');
+    const ctx = canvas.getContext('2d');
+
+    let mediaRecorder = null;
+    let displayStream = null;
+    let audioChunks = [];
+    let timerInterval = null;
+    let startTime = 0;
+    let audioCtx = null;
+    let animationId = null;
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = 'block';
+    }
+
+    function clearError() {
+      errorBox.style.display = 'none';
+    }
+
+    function updateTimer() {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
+      const secs = String(elapsed % 60).padStart(2, '0');
+      timerEl.textContent = `${mins}:${secs}`;
+    }
+
+    function drawVisualizer(stream) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      source.connect(analyser);
+
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+
+      function render() {
+        animationId = requestAnimationFrame(render);
+        analyser.getByteFrequencyData(dataArray);
+
+        canvas.width = canvas.clientWidth;
+        canvas.height = canvas.clientHeight;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const barWidth = (canvas.width / bufferLength) * 1.5;
+        let x = 0;
+        for (let i = 0; i < bufferLength; i++) {
+          const barHeight = (dataArray[i] / 255) * canvas.height;
+          ctx.fillStyle = `rgb(59, 130, 246)`;
+          ctx.fillRect(x, canvas.height - barHeight, barWidth - 2, barHeight);
+          x += barWidth;
+        }
+      }
+      render();
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      if (displayStream) {
+        displayStream.getTracks().forEach(track => track.stop());
+        displayStream = null;
+      }
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      if (audioCtx) {
+        audioCtx.close();
+        audioCtx = null;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      statusEl.textContent = '録音完了';
+      statusEl.classList.remove('recording');
+    }
+
+    startBtn.addEventListener('click', async () => {
+      clearError();
+      resultBox.classList.remove('visible');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        showError('このブラウザ、または実行環境（file:// など）では画面音声のキャプチャに対応していません。Chrome/Edgeでローカルサーバー経由等で開いてください。');
+        return;
+      }
+
+      try {
+        // 音楽を高音質で録るため、エコーキャンセルやノイズ抑制はオフにする
+        displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        const audioTracks = displayStream.getAudioTracks();
+        if (audioTracks.length === 0) {
+          showError('音声が検出されませんでした。共有ダイアログで「タブの音声も共有」（またはシステム音声）をオンにしてください。');
+          displayStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+
+        // 音声トラックだけのストリームを作成して録音する
+        const audioOnlyStream = new MediaStream(audioTracks);
+        audioChunks = [];
+
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : 'audio/webm';
+
+        mediaRecorder = new MediaRecorder(audioOnlyStream, {
+          mimeType,
+          audioBitsPerSecond: 192000 // 高音質(192kbps)
+        });
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) audioChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(audioChunks, { type: mimeType });
+          const url = URL.createObjectURL(blob);
+          audioPreview.src = url;
+
+          const now = new Date();
+          const timestamp = now.toISOString().slice(0, 19).replace(/[:T]/g, '-');
+          downloadLink.href = url;
+          downloadLink.download = `recorded-audio-${timestamp}.webm`;
+          resultBox.classList.add('visible');
+        };
+
+        // ユーザーがブラウザ側の「共有を停止」を押した場合にも対応
+        displayStream.getTracks().forEach(track => {
+          track.onended = () => stopRecording();
+        });
+
+        mediaRecorder.start(1000);
+        drawVisualizer(audioOnlyStream);
+
+        startTime = Date.now();
+        timerEl.textContent = '00:00';
+        timerInterval = setInterval(updateTimer, 500);
+
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        statusEl.textContent = '● 録音中...';
+        statusEl.classList.add('recording');
+
+      } catch (err) {
+        if (err.name !== 'NotAllowedError') {
+          showError('エラーが発生しました: ' + err.message);
+        }
+      }
+    });
+
+    stopBtn.addEventListener('click', stopRecording);
+  </script>
+</body>
+</html>
